@@ -1,3 +1,4 @@
+import difflib
 from typing import Dict, List
 
 
@@ -33,14 +34,17 @@ def assess_risk(
     # ----------------------------
     # Issue severity based risk
     # ----------------------------
+    has_medium_or_high = False
     for issue in issues:
         severity = str(issue.get("severity", "")).lower()
 
         if severity == "high":
             score -= 40
+            has_medium_or_high = True
             reasons.append("High severity issue detected.")
         elif severity == "medium":
             score -= 20
+            has_medium_or_high = True
             reasons.append("Medium severity issue detected.")
         elif severity == "low":
             score -= 5
@@ -63,6 +67,21 @@ def assess_risk(
         reasons.append("Bare except was modified, verify correctness.")
 
     # ----------------------------
+    # Over-editing check
+    # ----------------------------
+    similarity = difflib.SequenceMatcher(a=original_lines, b=fixed_lines).ratio()
+    added_lines = max(0, len(fixed_lines) - len(original_lines))
+    over_edited = False
+    if original_lines and similarity < 0.5:
+        over_edited = True
+        score -= 25
+        reasons.append("Fixed code changes most of the original lines (possible over-editing).")
+    elif added_lines >= 8:
+        over_edited = True
+        score -= 25
+        reasons.append("Fixed code adds many new lines (possible over-editing).")
+
+    # ----------------------------
     # Clamp score
     # ----------------------------
     score = max(0, min(100, score))
@@ -79,8 +98,17 @@ def assess_risk(
 
     # ----------------------------
     # Auto-fix policy
+    # Auto-fix is only allowed for low-risk, low-severity changes.
+    # Medium or high issues always need a human review, even if the
+    # numeric score is still in the "low" range.
     # ----------------------------
-    should_autofix = level == "low"
+    should_autofix = level == "low" and not has_medium_or_high and not over_edited
+
+    if has_medium_or_high:
+        reasons.append("Medium or high severity issues require human review before auto-fix.")
+
+    if over_edited and should_autofix is False and not any("over-editing" in r for r in reasons):
+        reasons.append("Over-editing detected; human review is required.")
 
     if not reasons:
         reasons.append("No significant risks detected.")

@@ -46,3 +46,28 @@ def test_missing_return_is_penalized():
     )
     assert risk["score"] < 100
     assert any("Return" in r or "return" in r for r in risk["reasons"])
+
+
+def test_medium_severity_is_not_autofixed():
+    original = "# TODO: finish later\n\ndef add(a, b):\n    return a + b\n"
+    risk = assess_risk(
+        original_code=original,
+        fixed_code=original,
+        issues=[{"type": "Maintainability", "severity": "Medium", "msg": "TODO"}],
+    )
+    # Score can still look "low"; the tightened policy should refuse auto-fix.
+    assert risk["level"] == "low"
+    assert risk["should_autofix"] is False
+    assert any("human review" in r.lower() for r in risk["reasons"])
+
+
+def test_low_severity_minimal_change_can_still_autofix():
+    original = "def f():\n    print('hi')\n    return True\n"
+    fixed = "import logging\n\ndef f():\n    logging.info('hi')\n    return True\n"
+    risk = assess_risk(
+        original_code=original,
+        fixed_code=fixed,
+        issues=[{"type": "Code Quality", "severity": "Low", "msg": "print"}],
+    )
+    assert risk["level"] == "low"
+    assert risk["should_autofix"] is True
