@@ -8,6 +8,9 @@ from reliability.risk_assessor import assess_risk
 # Directory where prompt templates live, relative to this file
 PROMPTS_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "prompts")
 
+# Analyzer output must use one of these severities (any capitalization).
+_ALLOWED_SEVERITIES = {"low": "Low", "medium": "Medium", "high": "High"}
+
 
 def _load_prompt(filename: str) -> str:
     """Load a prompt template from the prompts/ folder."""
@@ -87,6 +90,13 @@ class BugHoundAgent:
 
         if issues is None:
             self._log("ANALYZE", "LLM output was not parseable JSON. Falling back to heuristics.")
+            return self._heuristic_analyze(code_snippet)
+
+        if not self._validate_issues(issues):
+            self._log(
+                "ANALYZE",
+                "LLM issues failed validation (missing fields or invalid severity). Falling back to heuristics.",
+            )
             return self._heuristic_analyze(code_snippet)
 
         return issues
@@ -187,15 +197,31 @@ class BugHoundAgent:
 
         return None
 
+    def _validate_issues(self, issues: List[Dict[str, str]]) -> bool:
+        """Accept an empty list (no issues). Reject items with missing fields or an unknown severity."""
+        if issues is None:
+            return False
+
+        for issue in issues:
+            typ = str(issue.get("type", "")).strip()
+            msg = str(issue.get("msg", "")).strip()
+            sev = str(issue.get("severity", "")).strip().lower()
+            if not typ or not msg or sev not in _ALLOWED_SEVERITIES:
+                return False
+
+        return True
+
     def _normalize_issues(self, arr: List[Any]) -> List[Dict[str, str]]:
         issues: List[Dict[str, str]] = []
         for item in arr:
             if not isinstance(item, dict):
                 continue
+            raw_severity = str(item.get("severity", "Unknown")).strip()
+            severity = _ALLOWED_SEVERITIES.get(raw_severity.lower(), raw_severity)
             issues.append(
                 {
                     "type": str(item.get("type", "Issue")),
-                    "severity": str(item.get("severity", "Unknown")),
+                    "severity": severity,
                     "msg": str(item.get("msg", "")).strip(),
                 }
             )
